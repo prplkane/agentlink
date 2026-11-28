@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { AgentLink, providers } from './index.mjs';
 import { manifestSpec } from './bridges.mjs';
 import { doctor } from './doctor.mjs';
+import { profileStatus, loginProfile } from './auth-status.mjs';
 
 const usage = 'AgentLink — shared ACP connections and centrally managed bridges\n\n' +
   '  agentlink [--home PATH] acp <profile>     Standard ACP over stdin/stdout\n' +
@@ -13,9 +14,11 @@ const usage = 'AgentLink — shared ACP connections and centrally managed bridge
   '  agentlink inspect --command <installed-cli>\n' +
   '  agentlink update <profile> [launch options]\n' +
   '  agentlink refresh <profile> | check <profile>\n' +
+  '  agentlink status [profile]              Check provider login separately from the bridge\n' +
+  '  agentlink login <profile>               Open the provider login in this terminal\n' +
   '  agentlink models <profile> [--model ID]   Inspect live model and effort choices\n' +
   '  agentlink defaults <profile> [--model ID | --clear-model] [--effort ID | --clear-effort]\n' +
-  '  agentlink doctor                       Read-only local health checks\n' +
+  '  agentlink doctor [--local-only]          Check files and login. --local-only skips vendor probes\n' +
   '  agentlink list | show <profile> | config <profile> | remove <profile> | providers | where\n\n' +
   '  agentlink bridge install <id> --package <npm-package> [--version <version-or-tag>]\n' +
   '  agentlink bridge install <id> --manifest <file-or-URL>\n' +
@@ -66,7 +69,7 @@ export async function runManagement(argv, { signal, cliURL } = {}) {
       env: { type: 'string' }, external: { type: 'boolean' }, 'skip-check': { type: 'boolean' },
       package: { type: 'string' }, version: { type: 'string' }, bin: { type: 'string' }, source: { type: 'string' },
       kind: { type: 'string' }, manifest: { type: 'string' }, distribution: { type: 'string' },
-      offline: { type: 'boolean' }, cache: { type: 'boolean' }, 'install-timeout': { type: 'string' },
+      'local-only': { type: 'boolean' }, offline: { type: 'boolean' }, cache: { type: 'boolean' }, 'install-timeout': { type: 'string' },
       timeout: { type: 'string' }, home: { type: 'string' }, json: { type: 'boolean' },
       model: { type: 'string' }, effort: { type: 'string' }, 'clear-model': { type: 'boolean' }, 'clear-effort': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' }
@@ -81,7 +84,7 @@ export async function runManagement(argv, { signal, cliURL } = {}) {
       const allowed = {
         add: [...launchFlags, ...installFlags], update: [...launchFlags, ...installFlags],
         inspect: ['command', 'provider', 'prefix-args', 'acp-args', 'help-args', 'skip-check'],
-        refresh: [], check: [], list: [], show: [], config: [], remove: [], providers: [], where: [], doctor: [],
+        refresh: [], check: [], status: [], login: [], list: [], show: [], config: [], remove: [], providers: [], where: [], doctor: ['local-only'],
         models: ['model'], defaults: ['model', 'effort', 'clear-model', 'clear-effort'],
         bridge: [...installFlags, 'acp-args', 'env', 'cache']
       };
@@ -127,14 +130,34 @@ export async function runManagement(argv, { signal, cliURL } = {}) {
         else if (operation === 'prune') result = await manager.pruneBridges({ cache: Boolean(v.cache) });
         else { await manager.removeBridge(id); result = { removed: id, note: 'Unused files can be removed with bridge prune.' }; }
       } else {
-        const named = ['add', 'update', 'refresh', 'check', 'show', 'config', 'remove', 'models', 'defaults'].includes(action);
-        if (second !== undefined || rest.length || (named ? !first : first !== undefined)) throw new TypeError('Invalid arguments for ' + action + '.');
+        const named = ['add', 'update', 'refresh', 'check', 'login', 'show', 'config', 'remove', 'models', 'defaults'].includes(action);
+        if (second !== undefined || rest.length || (named ? !first : action !== 'status' && first !== undefined)) throw new TypeError('Invalid arguments for ' + action + '.');
         switch (action) {
           case 'add': result = await manager.add(first, options); break;
           case 'update': result = await manager.update(first, options); break;
           case 'inspect': result = await manager.inspect(options); break;
-          case 'refresh': result = await manager.refresh(first, options); break;
-          case 'check': result = { name: first, verification: await manager.check(first, options) }; break;
+          case 'refresh':
+          case 'check': {
+            result = action === 'refresh' ? await manager.refresh(first, options)
+              : { name: first, verification: await manager.check(first, options) };
+            result = { ...result, loginStatus: await profileStatus(manager, await manager.get(first), options) };
+            if (result.loginStatus.auth === 'login-required') process.exitCode = 1;
+            break;
+          }
+          case 'status': {
+            const profiles = first ? [await manager.get(first)] : await manager.list();
+            const statuses = await Promise.all(profiles.map(async profile => {
+              try { if (!profile.error) return await profileStatus(manager, profile, options); }
+              catch (cause) { if (signal?.aborted) throw cause; }
+              return { name: profile.name, auth: 'unknown', source: 'invalid-profile' };
+            }));
+            result = first ? statuses[0] : statuses;
+            if (statuses.some(item => item.auth === 'login-required' || item.source === 'invalid-profile')) process.exitCode = 1;
+            break;
+          }
+          case 'login':
+            if (json) throw new TypeError('Login is interactive. Run agentlink login ' + first + ' in your terminal.');
+            result = await loginProfile(manager, first, options); break;
           case 'models': result = await manager.models(first, { ...options, model: v.model }); break;
           case 'defaults': {
             const changes = {};
@@ -159,7 +182,7 @@ export async function runManagement(argv, { signal, cliURL } = {}) {
           case 'remove': await manager.remove(first); result = { removed: first }; break;
           case 'providers': result = providers; break;
           case 'where': result = { home: manager.home, profiles: manager.store.directory, bridges: manager.bridges.directory }; break;
-          case 'doctor': result = await doctor(manager); if (!result.ok) process.exitCode = 1; break;
+          case 'doctor': result = await doctor(manager, { ...options, probe: !v['local-only'] }); if (!result.ok) process.exitCode = 1; break;
         }
       }
       if (json || action === 'bridge' || ['show', 'config', 'inspect', 'providers', 'models', 'defaults'].includes(action)) process.stdout.write(JSON.stringify(result, null, 2) + '\n');
@@ -167,6 +190,11 @@ export async function runManagement(argv, { signal, cliURL } = {}) {
         profile.name + '\t' + (profile.error ? profile.error.message : profile.verification.status + '\t' +
           (profile.bridge ? 'managed:' + profile.bridge.id : profile.command))).join('\n') + '\n' : 'No saved profiles.\n');
       else if (action === 'where') process.stdout.write(result.home + '\n');
+      else if (action === 'status') {
+        const rows = Array.isArray(result) ? result : [result];
+        process.stdout.write(rows.length ? rows.map(s => s.name + '  |  bridge: ' + (s.bridgeVerification || 'unknown') +
+          '  |  login: ' + s.auth + (s.auth === 'login-required' ? '  |  ' + s.login : '')).join('\n') + '\n' : 'No saved profiles.\n');
+      } else if (action === 'login') process.stdout.write('Provider login completed for ' + first + '.\n');
       else if (action === 'doctor') process.stdout.write((result.ok ? 'Local files look healthy.' : 'Local issues found.') + '\n' +
         result.checks.map(check => check.status + '\t' + check.scope + ' ' + check.name +
           (check.message ? ': ' + check.message : '')).join('\n') + '\n');
@@ -174,6 +202,11 @@ export async function runManagement(argv, { signal, cliURL } = {}) {
       else {
         const { status, sessionHistory } = result.verification;
         const lines = [(result.name || first) + ': ' + status];
+        if (action === 'refresh' || action === 'check') {
+          const login = result.loginStatus;
+          lines.push(login.auth === 'login-required' ? 'Login required. ' + login.login
+            : 'Provider login: ' + login.auth + '. Check with agentlink status ' + first + '.');
+        }
         if (sessionHistory) lines.push('ACP v1 session history: ' + sessionHistory.acpV1Strategy);
         if (sessionHistory?.codexExecEphemeral) lines.push('Codex exec --ephemeral: ' + sessionHistory.codexExecEphemeral);
         if (action !== 'check') lines.push('Saved ' + manager.store.path(result.name));

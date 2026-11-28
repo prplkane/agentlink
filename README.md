@@ -66,7 +66,10 @@ bridge can only archive a chat after it closes. Apps can read both results with
 | Connect an installed command-line agent with ACP support | `agentlink add my-agent --command my-cli` |
 | Update the shared Claude bridge | `agentlink bridge update claude` |
 | Verify that a profile can start and negotiate ACP | `agentlink check claude` |
-| Diagnose local profiles, installations, locks, and leases | `agentlink doctor` |
+| Check provider login for one profile or all profiles | `agentlink status [profile] [--json]` |
+| Open Claude or Codex sign-in in this terminal | `agentlink login <profile>` |
+| Diagnose local files and provider login | `agentlink doctor` |
+| Inspect only local files and recorded login failures | `agentlink doctor --local-only` |
 
 A managed update switches new connections to the verified bridge. Running connections
 keep their version. For agents with native ACP support, such as Antigravity's `agy`,

@@ -22,7 +22,7 @@ function sessionSetupError(source, cause) {
 // No initialize, session/new, task, approval, download or discovery is injected.
 export async function runGateway(launch, { cwd = process.cwd(), env = process.env,
   input = process.stdin, output = process.stdout, diagnostics = process.stderr,
-  signal, readDefaults, extraArgs = [], interactive = Boolean(process.stdin.isTTY),
+  signal, readDefaults, onAuthentication, extraArgs = [], interactive = Boolean(process.stdin.isTTY),
   maxMessageBytes = 16 * 1024 * 1024, shutdownGraceMs } = {}) {
   if (!strings(extraArgs) || (shutdownGraceMs !== undefined && (!Number.isSafeInteger(shutdownGraceMs) || shutdownGraceMs < 1))) {
     throw new TypeError('Invalid gateway arguments.');
@@ -34,6 +34,7 @@ export async function runGateway(launch, { cwd = process.cwd(), env = process.en
   // ACP terminal-auth methods append argv to the configured launch command.
   // Append those bytes to the bridge's base argv, not to management option parsing.
   const terminal = interactive || extraArgs.length > 0;
+  const authStarted = Date.now();
   const forwardedArgs = extraArgs[0] === authMarker ? extraArgs.slice(1) : extraArgs;
   const child = spawn(launch.command, [...launch.prefixArgs, ...launch.acpArgs, ...forwardedArgs], {
     cwd, env: terminal ? { ...launch.env, ...env } : { ...env, ...launch.env }, shell: false, windowsHide: !terminal,
@@ -99,6 +100,7 @@ export async function runGateway(launch, { cwd = process.cwd(), env = process.en
       }
     }
     const initializeIds = new Map();
+    const authRequests = new Map();
     inputPump = pipeline(input, new AcpFrames({ maxMessageBytes, onMessage(message, source) {
       if (failure) return;
       if (message.method && history?.reserved(message.id)) {
@@ -123,7 +125,10 @@ export async function runGateway(launch, { cwd = process.cwd(), env = process.en
       } else if (history && message.method) {
         return history.beforeClient(message, source).catch(cause => rejectRequest(source, cause));
       }
-    }, mapMessage() {
+    }, mapMessage(message, source) {
+      if (onAuthentication && !failure && !refusal && Object.hasOwn(message, 'id') && ['session/new', 'session/prompt', 'authenticate'].includes(message.method)) {
+        authRequests.set(requestKey(message.id, source), { method: message.method, since: Date.now() });
+      }
       const frame = prepared;
       prepared = undefined;
       if (failure) return null;
@@ -145,7 +150,19 @@ export async function runGateway(launch, { cwd = process.cwd(), env = process.en
         if (child.exitCode === null && child.signalCode === null) inputTimer = setTimeout(() => fail(cause), pipeGraceMs);
       } else fail(cause);
     });
-    outputFrames = new AcpFrames({ maxMessageBytes, async onEnd() {
+    outputFrames = new AcpFrames({ maxMessageBytes, async onMessage(message, source) {
+      if (!authRequests.size || message.method || !Object.hasOwn(message, 'id')) return;
+      const key = requestKey(message.id, source), request = authRequests.get(key);
+      if (!request) return;
+      authRequests.delete(key);
+      const required = message.error?.code === -32000;
+      const accepted = request.method === 'authenticate' && message.result != null ||
+        request.method === 'session/prompt' && message.result?.stopReason === 'end_turn';
+      if (required || accepted) {
+        try { await onAuthentication(required, request.since); }
+        catch { diagnostics.write('Could not save profile authentication status.\n'); }
+      }
+    }, async onEnd() {
       await history?.endOutput();
       outputClosed = true;
     }, mapMessage(message, source) {
@@ -198,6 +215,10 @@ export async function runGateway(launch, { cwd = process.cwd(), env = process.en
       flushTimer = setTimeout(idle, pipeGraceMs);
     });
     if (failure) throw failure;
+    if (exitCode === 0 && extraArgs[0] === authMarker && onAuthentication) {
+      try { await onAuthentication(false, authStarted); }
+      catch { diagnostics.write('Could not save profile authentication status.\n'); }
+    }
     return { exitCode };
   } finally {
     closing = true;

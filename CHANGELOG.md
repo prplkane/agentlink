@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Add `agentlink status [profile]` for provider login and `agentlink login <profile>`
+  for interactive Claude and Codex sign-in. Status reports locally present credentials,
+  a login requirement, or unknown. A recorded ACP authentication rejection remains visible
+  in status, check, refresh and doctor until a successful login or prompt for that profile.
+  Doctor also checks supported vendor login commands. Use `--local-only` for file inspection.
+
 ## 0.3.0-beta.5 — 2026-11-25
 
 - ACP v1 apps can request a temporary provider chat per new session. AgentLink
