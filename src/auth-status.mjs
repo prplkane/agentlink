@@ -64,20 +64,23 @@ function nativeCommand(launch, env) {
   return resolveCommand(launch.provider, [], env);
 }
 
-export async function profileStatus(runtime, profile, { timeoutMs = 5000, signal, probe = true } = {}) {
-  const launch = await runtime.resolveProfile(profile);
-  const base = { name: profile.name, provider: profile.provider, bridgeVerification: profile.verification.status, login: loginHint(profile) };
-  const requiredAt = await lastRejection(runtime.home, launch);
+export async function profileStatus(runtime, profile, options) {
+  return launchLoginStatus(runtime.home, await runtime.resolveProfile(profile), options);
+}
+
+export async function launchLoginStatus(home, launch, { timeoutMs = 5000, signal, probe = true } = {}) {
+  const base = { name: launch.name, provider: launch.provider, bridgeVerification: launch.verification.status, login: loginHint(launch) };
+  const requiredAt = await lastRejection(home, launch);
   if (requiredAt != null) return { ...base, auth: 'login-required', source: 'bridge-rejection', requiredAt };
   if (!probe) return { ...base, auth: 'unknown', source: 'not-probed' };
-  const recipe = commands.get(profile.provider);
+  const recipe = commands.get(launch.provider);
   if (recipe) {
     try {
       const env = nativeEnvironment(launch);
       const bin = await nativeCommand(launch, env);
       const { code, text } = await readHelp({ command: bin.command, args: [...bin.prefixArgs, ...recipe.status], env, timeoutMs, signal });
       let signedIn;
-      if (profile.provider === 'claude') signedIn = JSON.parse(text).loggedIn;
+      if (launch.provider === 'claude') signedIn = JSON.parse(text).loggedIn;
       else if (/^not logged in\b/im.test(text)) signedIn = false;
       else if (/^logged in\b/im.test(text)) signedIn = true;
       if (signedIn === false || (signedIn === true && code === 0)) {

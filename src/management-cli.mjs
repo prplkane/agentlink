@@ -4,6 +4,7 @@ import { AgentLink, providers } from './index.mjs';
 import { manifestSpec } from './bridges.mjs';
 import { doctor } from './doctor.mjs';
 import { profileStatus, loginProfile } from './auth-status.mjs';
+import { allProfileStatuses, formatProfileStatuses } from './status.mjs';
 
 const usage = 'AgentLink — shared ACP connections and centrally managed bridges\n\n' +
   '  agentlink [--home PATH] acp <profile>     Standard ACP over stdin/stdout\n' +
@@ -14,7 +15,8 @@ const usage = 'AgentLink — shared ACP connections and centrally managed bridge
   '  agentlink inspect --command <installed-cli>\n' +
   '  agentlink update <profile> [launch options]\n' +
   '  agentlink refresh <profile> | check <profile>\n' +
-  '  agentlink status [profile]              Check provider login separately from the bridge\n' +
+  '  agentlink status                        Show connection and login health for every profile\n' +
+  '  agentlink status <profile>              Check provider login for one profile\n' +
   '  agentlink login <profile>               Open the provider login in this terminal\n' +
   '  agentlink models <profile> [--model ID]   Inspect live model and effort choices\n' +
   '  agentlink defaults <profile> [--model ID | --clear-model] [--effort ID | --clear-effort]\n' +
@@ -145,14 +147,18 @@ export async function runManagement(argv, { signal, cliURL } = {}) {
             break;
           }
           case 'status': {
-            const profiles = first ? [await manager.get(first)] : await manager.list();
-            const statuses = await Promise.all(profiles.map(async profile => {
-              try { if (!profile.error) return await profileStatus(manager, profile, options); }
-              catch (cause) { if (signal?.aborted) throw cause; }
-              return { name: profile.name, auth: 'unknown', source: 'invalid-profile' };
-            }));
-            result = first ? statuses[0] : statuses;
-            if (statuses.some(item => item.auth === 'login-required' || item.source === 'invalid-profile')) process.exitCode = 1;
+            if (!first) {
+              result = await allProfileStatuses(manager, options);
+              if (result.some(row => row.status === 'error' || row.status === 'login-required')) process.exitCode = 1;
+              break;
+            }
+            const profile = await manager.get(first);
+            try { result = await profileStatus(manager, profile, options); }
+            catch (cause) {
+              if (signal?.aborted) throw cause;
+              result = { name: first, auth: 'unknown', source: 'invalid-profile' };
+            }
+            if (result.auth === 'login-required' || result.source === 'invalid-profile') process.exitCode = 1;
             break;
           }
           case 'login':
@@ -191,9 +197,9 @@ export async function runManagement(argv, { signal, cliURL } = {}) {
           (profile.bridge ? 'managed:' + profile.bridge.id : profile.command))).join('\n') + '\n' : 'No saved profiles.\n');
       else if (action === 'where') process.stdout.write(result.home + '\n');
       else if (action === 'status') {
-        const rows = Array.isArray(result) ? result : [result];
-        process.stdout.write(rows.length ? rows.map(s => s.name + '  |  bridge: ' + (s.bridgeVerification || 'unknown') +
-          '  |  login: ' + s.auth + (s.auth === 'login-required' ? '  |  ' + s.login : '')).join('\n') + '\n' : 'No saved profiles.\n');
+        if (Array.isArray(result)) process.stdout.write(formatProfileStatuses(result));
+        else process.stdout.write(result.name + '  |  last bridge check: ' + (result.bridgeVerification || 'unknown') +
+          '  |  login: ' + result.auth + (result.auth === 'login-required' ? '  |  ' + result.login : '') + '\n');
       } else if (action === 'login') process.stdout.write('Provider login completed for ' + first + '.\n');
       else if (action === 'doctor') process.stdout.write((result.ok ? 'Local files look healthy.' : 'Local issues found.') + '\n' +
         result.checks.map(check => check.status + '\t' + check.scope + ' ' + check.name +

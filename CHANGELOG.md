@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `agentlink status` now checks every saved bridge and shows one row per profile
+  with its connection, login health, and any recovery action. The JSON array
+  includes the current connection and verdict. The single-profile login query
+  stays lightweight for applications.
 - Add `agentlink status [profile]` for provider login and `agentlink login <profile>`
   for interactive Claude and Codex sign-in. Status reports locally present credentials,
   a login requirement, or unknown. A recorded ACP authentication rejection remains visible
