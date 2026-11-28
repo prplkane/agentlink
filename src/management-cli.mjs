@@ -199,7 +199,7 @@ export async function runManagement(argv, { signal, cliURL } = {}) {
       else if (action === 'status') {
         if (Array.isArray(result)) process.stdout.write(formatProfileStatuses(result));
         else process.stdout.write(result.name + '  |  last bridge check: ' + (result.bridgeVerification || 'unknown') +
-          '  |  login: ' + result.auth + (result.auth === 'login-required' ? '  |  ' + result.login : '') + '\n');
+          '  |  login: ' + result.auth + (result.auth === 'login-required' ? '  |  ' + result.login : result.detail ? '  |  ' + result.detail : '') + '\n');
       } else if (action === 'login') process.stdout.write('Provider login completed for ' + first + '.\n');
       else if (action === 'doctor') process.stdout.write((result.ok ? 'Local files look healthy.' : 'Local issues found.') + '\n' +
         result.checks.map(check => check.status + '\t' + check.scope + ' ' + check.name +

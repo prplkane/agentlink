@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Native Antigravity Google profiles now report login using `agy models` and can
+  open the profile's terminal Google sign-in with `agentlink login <profile>`.
+  Network failures and catalogues that can be served offline leave login unverified.
 - `agentlink status` now checks every saved bridge and shows one row per profile
   with its connection, login health, and any recovery action. The JSON array
   includes the current connection and verdict. The single-profile login query

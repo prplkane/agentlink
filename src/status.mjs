@@ -7,7 +7,7 @@ const labels = { ok: 'OK', 'login-required': 'LOGIN REQUIRED', unverified: 'UNVE
 async function checkConnection(home, launch, options) {
   const login = await launchLoginStatus(home, launch, options);
   try {
-    await inProbeDirectory(cwd => probeAcp(launch, { ...options, cwd }));
+    await inProbeDirectory(cwd => probeAcp(launch, { ...options, timeoutMs: options.timeoutMs ?? 5000, cwd }));
   } catch (cause) {
     options.signal?.throwIfAborted();
     if (cause.remoteCode === -32000) {
@@ -20,10 +20,10 @@ async function checkConnection(home, launch, options) {
       detail: login.auth === 'login-required' ? detail + ' ' + login.login : detail };
   }
   const connected = { ...login, connection: 'connected' };
-  if (login.auth === 'credentials-present') return { ...connected, status: 'ok', detail: 'Local credentials present.' };
+  if (login.auth === 'credentials-present') return { ...connected, status: 'ok', detail: login.detail ?? 'Local credentials present.' };
   if (login.auth === 'login-required') return { ...connected, status: 'login-required', detail: login.login };
-  return { ...connected, status: 'unverified', detail: login.source === 'no-provider-probe'
-    ? 'Login check unavailable for this provider.' : 'Provider login check was inconclusive.' };
+  return { ...connected, status: 'unverified', detail: login.detail ?? (login.source === 'no-provider-probe'
+    ? 'Login check unavailable for this provider.' : 'Provider login check was inconclusive.') };
 }
 
 async function checkProfile(manager, profile, options) {
@@ -41,7 +41,7 @@ async function checkProfile(manager, profile, options) {
   }
 }
 
-export async function allProfileStatuses(manager, { signal, timeoutMs = 5000 } = {}) {
+export async function allProfileStatuses(manager, { signal, timeoutMs } = {}) {
   const profiles = await manager.list();
   const rows = [];
   // Bound the number of vendor processes on machines with many saved profiles.

@@ -30,7 +30,7 @@ export async function doctor(runtime, { probe = false, signal, timeoutMs } = {})
       } else {
         const present = login.auth === 'credentials-present';
         checks.push({ scope: 'login', name: profile.name, status: 'note', code: present ? 'CREDENTIALS_PRESENT' : 'LOGIN_UNCHECKED',
-          message: present ? 'Local credentials present. Provider access is confirmed on use.' : 'Login unverified. Check with agentlink status ' + profile.name + '.' });
+          message: login.detail ?? (present ? 'Local credentials present. Provider access is confirmed on use.' : 'Login unverified. Check with agentlink status ' + profile.name + '.') });
       }
     });
   }

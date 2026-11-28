@@ -9,7 +9,8 @@ import { readHelp, resolveCommand } from './process.mjs';
 
 const commands = new Map([
   ['claude', { status: ['auth', 'status', '--json'], login: ['auth', 'login'] }],
-  ['codex', { status: ['login', 'status'], login: ['login'] }]
+  ['codex', { status: ['login', 'status'], login: ['login'] }],
+  ['antigravity', { login: ['--login'] }]
 ]);
 
 // A bridge handshake can succeed with an expired OAuth session. Save only the
@@ -37,8 +38,12 @@ export async function recordAuthentication(home, profile, required, since = Date
   }, 2000);
 }
 
+function loginSupported(profile) {
+  return commands.has(profile.provider) && (profile.provider !== 'antigravity' || profile.acpArgs[0] === 'acp');
+}
+
 export function loginHint(profile) {
-  return commands.has(profile.provider) ? 'agentlink login ' + profileName(profile.name)
+  return loginSupported(profile) ? 'agentlink login ' + profileName(profile.name)
     : 'Sign in through the provider for profile ' + profileName(profile.name) + '.';
 }
 
@@ -55,6 +60,7 @@ function nativeEnvironment(launch) {
 }
 
 function nativeCommand(launch, env) {
+  if (launch.provider === 'antigravity') return { command: launch.command, prefixArgs: launch.prefixArgs };
   const variable = launch.provider === 'codex' ? 'CODEX_PATH' : 'CLAUDE_CODE_EXECUTABLE';
   const key = process.platform === 'win32' ? Object.keys(env).find(k => k.toUpperCase() === variable) : variable;
   if (env[key]) return resolveCommand(env[key], [], env);
@@ -68,17 +74,22 @@ export async function profileStatus(runtime, profile, options) {
   return launchLoginStatus(runtime.home, await runtime.resolveProfile(profile), options);
 }
 
-export async function launchLoginStatus(home, launch, { timeoutMs = 5000, signal, probe = true } = {}) {
+export async function launchLoginStatus(home, launch, { timeoutMs, signal, probe = true } = {}) {
   const base = { name: launch.name, provider: launch.provider, bridgeVerification: launch.verification.status, login: loginHint(launch) };
   const requiredAt = await lastRejection(home, launch);
   if (requiredAt != null) return { ...base, auth: 'login-required', source: 'bridge-rejection', requiredAt };
   if (!probe) return { ...base, auth: 'unknown', source: 'not-probed' };
+  if (launch.provider === 'antigravity') {
+    const { antigravityLoginStatus } = await import('./antigravity-auth.mjs');
+    return { ...base, ...await antigravityLoginStatus(launch, nativeEnvironment(launch), { timeoutMs, signal }) };
+  }
   const recipe = commands.get(launch.provider);
   if (recipe) {
     try {
       const env = nativeEnvironment(launch);
       const bin = await nativeCommand(launch, env);
-      const { code, text } = await readHelp({ command: bin.command, args: [...bin.prefixArgs, ...recipe.status], env, timeoutMs, signal });
+      const { code, text } = await readHelp({ command: bin.command, args: [...bin.prefixArgs, ...recipe.status], env,
+        timeoutMs: timeoutMs ?? 5000, signal });
       let signedIn;
       if (launch.provider === 'claude') signedIn = JSON.parse(text).loggedIn;
       else if (/^not logged in\b/im.test(text)) signedIn = false;
@@ -94,13 +105,14 @@ export async function launchLoginStatus(home, launch, { timeoutMs = 5000, signal
 export async function loginProfile(runtime, name, { signal } = {}) {
   const launch = await runtime.resolveProfile(await runtime.get(name));
   const recipe = commands.get(launch.provider);
-  if (!recipe) throw error('LOGIN_UNSUPPORTED', loginHint(launch));
+  if (!loginSupported(launch)) throw error('LOGIN_UNSUPPORTED', loginHint(launch));
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw error('TERMINAL_REQUIRED', 'Open a terminal and run ' + loginHint(launch) + '.');
   const env = nativeEnvironment(launch);
   const bin = await nativeCommand(launch, env);
+  const args = launch.provider === 'antigravity' ? [...bin.prefixArgs, ...launch.acpArgs, ...recipe.login] : [...bin.prefixArgs, ...recipe.login];
   const started = Date.now();
   const code = await new Promise((resolve, reject) => {
-    const child = spawn(bin.command, [...bin.prefixArgs, ...recipe.login], { env, signal, shell: false, stdio: 'inherit' });
+    const child = spawn(bin.command, args, { env, signal, shell: false, stdio: 'inherit' });
     child.once('error', reject);
     child.once('close', resolve);
   });
