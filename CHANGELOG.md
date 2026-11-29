@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.0-beta.6 — 2026-11-30
+
+- Clear earlier profile login failures when interactive or ACP sign-in finishes, including failures reported while the user was signing in.
+- The ACP client gives Windows time to terminate its owned process tree before applying the child's configured exit grace.
+
+- Native Antigravity Google profiles now report login using `agy models` and can
+  open the profile's terminal Google sign-in with `agentlink login <profile>`.
+  Network failures and catalogues that can be served offline leave login unverified.
+- `agentlink status` now checks every saved bridge and shows one row per profile
+  with its connection, login health, and any recovery action. The JSON array
+  includes the current connection and verdict. The single-profile login query
+  stays lightweight for applications.
+- Add `agentlink status [profile]` for provider login and `agentlink login <profile>`
+  for interactive Claude and Codex sign-in. Status reports locally present credentials,
+  a login requirement, or unknown. A recorded ACP authentication rejection remains visible
+  in status, check, refresh and doctor until a successful login or prompt for that profile.
+  Doctor also checks supported vendor login commands. Use `--local-only` for file inspection.
+
 ## 0.3.0-beta.5 — 2026-11-25
 
 - ACP v1 apps can request a temporary provider chat per new session. AgentLink

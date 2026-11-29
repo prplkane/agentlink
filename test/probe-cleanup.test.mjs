@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { once } from 'node:events';
-import { basename } from 'node:path';
+import { basename, dirname } from 'node:path';
+import { AcpClient } from '../src/client.mjs';
 import { probeAcp } from '../src/probe.mjs';
-import { fixture } from './support.mjs';
+import { alive, fixture } from './support.mjs';
 
 // Substitute the termination step only for the single fixture spawned by
 // this probe. Always reap the real child, even if the old behavior throws.
@@ -44,6 +45,15 @@ function controlStop(t, delay) {
 }
 
 const launch = { command: process.execPath, prefixArgs: [fixture], acpArgs: [] };
+
+test('closing a client gives Windows time to start the owned tree termination',
+  { skip: process.platform !== 'win32' }, async t => {
+    const pid = controlStop(t, 1800);
+    const client = new AcpClient({ command: process.execPath, args: [fixture], cwd: dirname(fixture), exitGraceMs: 250 });
+    await client.initialize();
+    await client.close();
+    assert.equal(alive(pid()), false);
+  });
 
 test('a completed initialize survives a stop timeout and reports the owned PID', async t => {
   const pid = controlStop(t, 0);

@@ -36,7 +36,11 @@ try {
         catch (cause) { if (cause.code !== 'PROFILE_NOT_FOUND') throw cause; }
         return defaults;
       };
-      process.exitCode = (await runGateway(launch, { readDefaults, extraArgs: gateway.extraArgs, signal: abort.signal })).exitCode;
+      const onAuthentication = async (required, since) => {
+        const { recordAuthentication } = await import('./auth-status.mjs');
+        await recordAuthentication(runtime.home, launch, required, since);
+      };
+      process.exitCode = (await runGateway(launch, { readDefaults, onAuthentication, extraArgs: gateway.extraArgs, signal: abort.signal })).exitCode;
     } finally { await release(); }
   } else {
     await (await import('./management-cli.mjs')).runManagement(process.argv.slice(2), { signal: abort.signal, cliURL: import.meta.url });

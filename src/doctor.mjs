@@ -2,10 +2,10 @@ import { access, readdir, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 import { readJson } from './storage.mjs';
+import { profileStatus } from './auth-status.mjs';
 
-// Read-only inspection. In particular, never start an agent, download a bridge,
-// clear a lock, or infer authentication success from files on disk.
-export async function doctor(runtime) {
+// Local diagnostics never open an ACP session. The CLI also checks native login status unless --local-only is set.
+export async function doctor(runtime, { probe = false, signal, timeoutMs } = {}) {
   const checks = [];
   const check = async (scope, name, callback) => {
     try { await callback(); checks.push({ scope, name, status: 'ok' }); }
@@ -22,7 +22,16 @@ export async function doctor(runtime) {
   for (const profile of await runtime.list()) {
     await check('profile', profile.name, async () => {
       if (profile.error) throw profile.error;
-      await launchFiles(await runtime.resolveProfile(profile));
+      const launch = await runtime.resolveProfile(profile);
+      await launchFiles(launch);
+      const login = await profileStatus(runtime, profile, { probe, signal, timeoutMs });
+      if (login.auth === 'login-required') {
+        checks.push({ scope: 'login', name: profile.name, status: 'error', code: 'LOGIN_REQUIRED', message: 'Login required. ' + login.login });
+      } else {
+        const present = login.auth === 'credentials-present';
+        checks.push({ scope: 'login', name: profile.name, status: 'note', code: present ? 'CREDENTIALS_PRESENT' : 'LOGIN_UNCHECKED',
+          message: login.detail ?? (present ? 'Local credentials present. Provider access is confirmed on use.' : 'Login unverified. Check with agentlink status ' + profile.name + '.') });
+      }
     });
   }
   for (const record of await runtime.bridges.list()) {

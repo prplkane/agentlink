@@ -181,7 +181,9 @@ test('concurrent adds cannot silently replace an existing named profile', async 
 for (const mode of ['stall-help', 'huge-help']) test(`${mode} is bounded and its probe processes are stopped`, async t => {
   const c = await context(t);
   const start = Date.now();
-  await assert.rejects(c.manager.add('bounded', { ...c.launch(mode), timeoutMs: 250, maxHelpBytes: 256 }), cause => {
+  // The byte-limit fixture must have time to start Node and write its help on a busy host.
+  const timeoutMs = mode === 'stall-help' ? 250 : 5000;
+  await assert.rejects(c.manager.add('bounded', { ...c.launch(mode), timeoutMs, maxHelpBytes: 256 }), cause => {
     assert.equal(cause.code, 'DISCOVERY_INCONCLUSIVE');
     assert.ok(cause.diagnostics.some(item => item.code === (mode === 'stall-help' ? 'HELP_TIMEOUT' : 'HELP_LIMIT')));
     return true;

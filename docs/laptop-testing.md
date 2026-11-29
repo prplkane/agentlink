@@ -207,8 +207,7 @@ Report the OS, Node version, bridge package/version, initialization result, exac
 operation that failed and its stderr. Remove credentials, prompts and private
 paths before sharing diagnostics.
 
-`doctor` only reads local configuration and files; it does not launch an agent,
-repair locks or test credentials. For `PYTHON_PATH_TOO_LONG` on Windows, choose
+`doctor` checks local files and asks supported vendor CLIs for their login status. The check opens no agent session and sends no prompt. `doctor --local-only` reads files and recorded login failures without running a vendor CLI. For `PYTHON_PATH_TOO_LONG` on Windows, choose
 a shorter absolute `AGENTLINK_HOME` or `--home` before configuring a managed
 Python bridge. Profiles and installations belong to that selected home.
 

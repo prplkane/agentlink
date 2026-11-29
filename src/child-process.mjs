@@ -1,17 +1,16 @@
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
-import { error } from './profiles.mjs';
 
 function waitForExit(child, timeoutMs) {
   if (child.exitCode !== null || child.signalCode !== null || !child.pid) return Promise.resolve();
   return new Promise((resolveExit, reject) => {
     const finish = () => { clearTimeout(timer); child.off('exit', finish); resolveExit(); };
-    const timer = setTimeout(() => { child.off('exit', finish); reject(error('PROCESS_STOP_FAILED', 'Child process did not exit.')); }, timeoutMs);
+    const timer = setTimeout(() => { child.off('exit', finish); reject(Object.assign(new Error('Child process did not exit.'), { code: 'PROCESS_STOP_FAILED' })); }, timeoutMs);
     child.once('exit', finish);
   });
 }
 
-async function stopTree(child) {
+async function stopTree(child, exitGraceMs, reapExitedGroup) {
   if (child.pid) {
     if (process.platform === 'win32') {
       if (child.exitCode === null && child.signalCode === null) {
@@ -20,20 +19,20 @@ async function stopTree(child) {
         await new Promise(resolveStop => {
           const finish = () => { clearTimeout(timer); resolveStop(); };
           // A busy Windows host can take several seconds to start taskkill.
-          const timer = setTimeout(() => { killer.kill(); finish(); }, 5000);
+          const timer = setTimeout(() => { killer.kill(); finish(); }, Math.max(5000, exitGraceMs));
           killer.once('error', finish); killer.once('exit', finish);
         });
       }
-    } else {
+    } else if (reapExitedGroup || (child.exitCode === null && child.signalCode === null)) {
       try { process.kill(-child.pid, 'SIGKILL'); }
       catch (cause) { if (cause.code !== 'ESRCH') throw cause; }
     }
   }
-  await waitForExit(child, 1500);
+  await waitForExit(child, exitGraceMs);
 }
 
-export async function stopProcess(child) {
-  try { await stopTree(child); }
+export async function stopProcess(child, { exitGraceMs = 1500, reapExitedGroup = true } = {}) {
+  try { await stopTree(child, exitGraceMs, reapExitedGroup); }
   finally { child.stdin?.destroy(); child.stdout?.destroy(); child.stderr?.destroy(); }
 }
 

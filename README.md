@@ -66,7 +66,33 @@ bridge can only archive a chat after it closes. Apps can read both results with
 | Connect an installed command-line agent with ACP support | `agentlink add my-agent --command my-cli` |
 | Update the shared Claude bridge | `agentlink bridge update claude` |
 | Verify that a profile can start and negotiate ACP | `agentlink check claude` |
-| Diagnose local profiles, installations, locks, and leases | `agentlink doctor` |
+| See connection and login health for every configured profile | `agentlink status [--json]` |
+| Check one profile's login without launching its bridge | `agentlink status <profile> [--json]` |
+| Open Claude, Codex or Antigravity Google sign-in in this terminal | `agentlink login <profile>` |
+| Diagnose local files and provider login | `agentlink doctor` |
+| Inspect only local files and recorded login failures | `agentlink doctor --local-only` |
+
+`agentlink status` tries an ACP handshake for each saved profile and checks login
+where the provider supports it. **OK** means the bridge answered and the provider CLI
+confirmed login through its status command or account model list. **LOGIN REQUIRED** gives the sign-in action. **UNVERIFIED**
+means the bridge answered and login is unknown. **ERROR** gives the failed check and a
+diagnostic command. These checks stop before opening a session or sending a prompt.
+
+For a native Antigravity Google account, AgentLink runs `agy models` with the saved
+executable and environment. A successful account model list confirms access. An explicit
+sign-in request points to `agentlink login <profile>`, which opens `agy acp --login`
+with the profile's ACP arguments. An unavailable service, alternate authentication mode
+or ACP account override the model command cannot honor yields **UNVERIFIED**. API-key
+and custom configurations can return a built-in catalogue even with invalid credentials.
+[Antigravity model selection](https://antigravity.google/docs/models?app=antigravity) · [Antigravity ACP sign-in](https://antigravity.google/docs/cli/acp)
+
+`--json` returns an array with each profile's `status`, current `connection`, and
+login evidence. `bridgeVerification` is the previously saved check. The command
+exits with code 1 for a login requirement or error and 0 otherwise.
+
+A successful sign-in through AgentLink clears login failures recorded for that
+profile while the sign-in window was open. A prompt that began before a later
+login failure leaves that failure visible.
 
 A managed update switches new connections to the verified bridge. Running connections
 keep their version. For agents with native ACP support, such as Antigravity's `agy`,

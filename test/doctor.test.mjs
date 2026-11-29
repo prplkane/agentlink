@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { recordAuthentication } from '../src/auth-status.mjs';
 import { doctor } from '../src/doctor.mjs';
 import { AgentLink } from '../src/index.mjs';
 import { setup, fixture, execute } from './support.mjs';
@@ -27,6 +29,65 @@ test('doctor reports missing launch files and stale locks without running agents
   await unlink(lock);
   await c.manager.remove('broken');
   assert.equal(JSON.parse((await c.command(['doctor', '--json'])).stdout).ok, true);
+});
+
+test('bridge login rejection survives refresh, is visible in status and doctor and clears after authentication', async t => {
+  const c = await setup(t);
+  const log = join(c.root, 'agent.jsonl');
+  // Node acts as the local vendor CLI: "node auth status --json" runs the synthetic auth file.
+  await writeFile(join(c.root, 'auth'), "console.log(JSON.stringify({ loggedIn: true, email: 'private@example.invalid' }));");
+  const options = { command: process.execPath, prefixArgs: [join(dirname(fixture), 'agent-fixture.mjs'), 'auth', log], acpArgs: ['--acp'],
+    provider: 'claude', launchEnv: { CLAUDE_CODE_EXECUTABLE: process.execPath } };
+  await c.manager.add('work', options);
+  await c.manager.add('other', options);
+  const status = async name => {
+    try { return JSON.parse((await c.command(['status', name, '--json'])).stdout); }
+    catch (e) { assert.equal(e.code, 1); return JSON.parse(e.stdout); }
+  };
+  assert.equal((await status('work')).auth, 'credentials-present');
+  const client = await c.client('work');
+  await client.initialize();
+  await assert.rejects(client.session(c.root), e => e.remote.code === -32000);
+  const denied = await status('work');
+  assert.equal(denied.source, 'bridge-rejection');
+  assert.equal(denied.login, 'agentlink login work');
+  assert.equal(denied.auth, 'login-required');
+  assert.equal((await status('other')).auth, 'credentials-present');
+  await recordAuthentication(c.home, await c.manager.get('work'), false, denied.requiredAt - 1);
+  assert.equal((await status('work')).auth, 'login-required');
+  await assert.rejects(c.command(['refresh', 'work']), e => e.code === 1 && /Login required\. agentlink login work/.test(e.stdout));
+  await assert.rejects(c.command(['doctor']), e => /LOGIN_REQUIRED|agentlink login work/.test(e.stdout));
+  await assert.rejects(c.command(['login', 'work']), e => /terminal/i.test(e.stderr));
+  const tty = join(c.root, 'terminal.cjs');
+  await writeFile(tty, "for (const stream of [process.stdin,process.stdout]) Object.defineProperty(stream,'isTTY',{value:true});");
+  await writeFile(join(c.root, 'auth'), `
+    import { writeFileSync } from 'node:fs';
+    if (process.argv[2] === 'login') {
+      writeFileSync('login-args', JSON.stringify(process.argv.slice(2)));
+      console.log('Confirm fixture login');
+      for await (const chunk of process.stdin) break;
+    } else console.log(JSON.stringify({ loggedIn: true }));
+  `);
+  const login = c.command(['login', 'work'], { env: { ...process.env, AGENTLINK_HOME: c.home, NODE_OPTIONS: '--require=./terminal.cjs' } });
+  const [notice] = await once(login.child.stdout, 'data');
+  try {
+    assert.match(String(notice), /Confirm fixture login/);
+    await assert.rejects(client.session(c.root), e => e.remote.code === -32000);
+  } finally { login.child.stdin.end('\n'); }
+  const visible = await login;
+  assert.match(visible.stdout, /Provider login completed/);
+  assert.deepEqual(JSON.parse(await readFile(join(c.root, 'login-args'), 'utf8')), ['login']);
+  assert.equal((await status('work')).auth, 'credentials-present');
+  await assert.rejects(client.session(c.root), e => e.remote.code === -32000);
+  await client.request('authenticate', { methodId: 'login' });
+  assert.equal((await status('work')).auth, 'credentials-present');
+  const all = (await c.command(['status', '--json'])).stdout;
+  assert.equal(JSON.parse(all).length, 2);
+  assert.doesNotMatch(all, /private@example|Authenticate the fixture|CLAUDE_CODE_EXECUTABLE/);
+  await writeFile(join(c.root, 'auth'), "console.log(JSON.stringify({ loggedIn: false })); process.exitCode = 1;");
+  assert.equal((await status('work')).auth, 'login-required');
+  await assert.rejects(c.command(['doctor']), e => /Login required\. agentlink login work/.test(e.stdout));
+  assert.match((await c.command(['doctor', '--local-only'])).stdout, /Login unverified/);
 });
 
 test('doctor detects a missing managed installation and leaves a live lock alone', async t => {

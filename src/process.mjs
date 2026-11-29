@@ -50,7 +50,7 @@ export async function resolveCommand(command, prefixArgs = [], env = process.env
   return { command: executable, prefixArgs: [...prefixArgs], executableName: basename(executable).replace(/\.(exe|com)$/i, '') };
 }
 
-export async function readHelp({ command, args, cwd, env = process.env, timeoutMs = 3000, maxBytes = 65536, signal }) {
+export async function readHelp({ command, args, cwd, env = process.env, timeoutMs = 3000, maxBytes = 65536, signal, separateStderr = false }) {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || !Number.isSafeInteger(maxBytes) || maxBytes < 1) {
     throw new TypeError('Help probe limits must be positive integers.');
   }
@@ -58,6 +58,7 @@ export async function readHelp({ command, args, cwd, env = process.env, timeoutM
   const child = spawn(command, args, { cwd, env, shell: false, windowsHide: true,
     detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
   const buffers = [];
+  const diagnostics = separateStderr ? [] : buffers;
   let bytes = 0;
   let abort;
   try {
@@ -66,19 +67,22 @@ export async function readHelp({ command, args, cwd, env = process.env, timeoutM
       const fail = cause => { clearTimeout(timer); reject(cause); };
       abort = () => fail(error('CANCELLED', 'Help discovery cancelled.'));
       signal?.addEventListener('abort', abort, { once: true });
-      const collect = chunk => {
+      const collect = (chunk, output) => {
         bytes += chunk.length;
         if (bytes > maxBytes) { fail(error('HELP_LIMIT', 'CLI help exceeds the output limit.')); return; }
-        buffers.push(chunk);
+        output.push(chunk);
       };
-      child.stdout.on('data', collect); child.stderr.on('data', collect);
+      child.stdout.on('data', chunk => collect(chunk, buffers));
+      child.stderr.on('data', chunk => collect(chunk, diagnostics));
       child.stdout.once('error', fail); child.stderr.once('error', fail);
       child.stdin.once('error', cause => { if (cause.code !== 'EPIPE') fail(cause); });
       child.once('error', () => fail(error('SPAWN_FAILED', 'Could not start the help process.')));
       child.once('close', exitCode => { clearTimeout(timer); resolveCode(exitCode); });
       child.stdin.end();
     });
-    return { code, text: stripVTControlCharacters(Buffer.concat(buffers).toString('utf8')) };
+    const output = { code, text: stripVTControlCharacters(Buffer.concat(buffers).toString('utf8')) };
+    if (separateStderr) output.stderr = stripVTControlCharacters(Buffer.concat(diagnostics).toString('utf8'));
+    return output;
   } finally { signal?.removeEventListener('abort', abort); await finishCommand(child); }
 }
 
