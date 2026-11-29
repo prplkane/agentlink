@@ -90,6 +90,10 @@ and custom configurations can return a built-in catalogue even with invalid cred
 login evidence. `bridgeVerification` is the previously saved check. The command
 exits with code 1 for a login requirement or error and 0 otherwise.
 
+A successful sign-in through AgentLink clears login failures recorded for that
+profile while the sign-in window was open. A prompt that began before a later
+login failure leaves that failure visible.
+
 A managed update switches new connections to the verified bridge. Running connections
 keep their version. For agents with native ACP support, such as Antigravity's `agy`,
 update the command-line tool through its provider. [Setup and troubleshooting](docs/laptop-testing.md) ·

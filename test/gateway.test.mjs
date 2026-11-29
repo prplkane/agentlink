@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { runGateway } from '../src/gateway.mjs';
+import { lastRejection, recordAuthentication } from '../src/auth-status.mjs';
 import { setup, alive, execute, directory, fixture } from './support.mjs';
 import { version } from '../src/version.mjs';
 
@@ -139,6 +141,21 @@ test('standard terminal-auth descriptor works with environment-only authenticati
     env: { ...process.env, AGENTLINK_HOME: c.home, ...method.env }
   });
   assert.deepEqual(JSON.parse(login.stdout), { login: [], env: 'env-only' });
+});
+
+test('terminal authentication clears a rejection received while it waits for the user', async t => {
+  const c = await setup(t);
+  const profile = await c.manager.add('agent', { command: process.execPath,
+    prefixArgs: ['-e', "console.log('Confirm fixture login'); process.stdin.resume();"], acpArgs: [], verify: false });
+  const login = c.command(['acp', 'agent', '--agentlink-terminal-auth']);
+  const [notice] = await once(login.child.stdout, 'data');
+  try {
+    assert.match(String(notice), /Confirm fixture login/);
+    await recordAuthentication(c.home, profile, true);
+    assert.equal(typeof await lastRejection(c.home, profile), 'number');
+  } finally { login.child.stdin.end(); }
+  await login;
+  assert.equal(await lastRejection(c.home, profile), undefined);
 });
 
 test('crashes and malformed output fail promptly without corrupting protocol stdout', async t => {

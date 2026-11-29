@@ -110,13 +110,13 @@ export async function loginProfile(runtime, name, { signal } = {}) {
   const env = nativeEnvironment(launch);
   const bin = await nativeCommand(launch, env);
   const args = launch.provider === 'antigravity' ? [...bin.prefixArgs, ...launch.acpArgs, ...recipe.login] : [...bin.prefixArgs, ...recipe.login];
-  const started = Date.now();
   const code = await new Promise((resolve, reject) => {
     const child = spawn(bin.command, args, { env, signal, shell: false, stdio: 'inherit' });
     child.once('error', reject);
     child.once('close', resolve);
   });
   if (code !== 0) throw error('LOGIN_INCOMPLETE', 'The provider login did not complete.');
-  await recordAuthentication(runtime.home, launch, false, started);
+  // The credentials changed when sign-in completed. Other sessions may have failed while it was open.
+  await recordAuthentication(runtime.home, launch, false);
   return { name, completed: true };
 }

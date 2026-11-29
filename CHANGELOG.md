@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Clear earlier profile login failures when interactive or ACP sign-in finishes, including failures reported while the user was signing in.
 - The ACP client gives Windows time to terminate its owned process tree before applying the child's configured exit grace.
 
 - Native Antigravity Google profiles now report login using `agy models` and can

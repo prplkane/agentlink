@@ -34,7 +34,6 @@ export async function runGateway(launch, { cwd = process.cwd(), env = process.en
   // ACP terminal-auth methods append argv to the configured launch command.
   // Append those bytes to the bridge's base argv, not to management option parsing.
   const terminal = interactive || extraArgs.length > 0;
-  const authStarted = Date.now();
   const forwardedArgs = extraArgs[0] === authMarker ? extraArgs.slice(1) : extraArgs;
   const child = spawn(launch.command, [...launch.prefixArgs, ...launch.acpArgs, ...forwardedArgs], {
     cwd, env: terminal ? { ...launch.env, ...env } : { ...env, ...launch.env }, shell: false, windowsHide: !terminal,
@@ -159,7 +158,9 @@ export async function runGateway(launch, { cwd = process.cwd(), env = process.en
       const accepted = request.method === 'authenticate' && message.result != null ||
         request.method === 'session/prompt' && message.result?.stopReason === 'end_turn';
       if (required || accepted) {
-        try { await onAuthentication(required, request.since); }
+        // A prompt uses the credentials it began with. An explicit login changes them on success.
+        const since = accepted && request.method === 'authenticate' ? Date.now() : request.since;
+        try { await onAuthentication(required, since); }
         catch { diagnostics.write('Could not save profile authentication status.\n'); }
       }
     }, async onEnd() {
@@ -196,6 +197,7 @@ export async function runGateway(launch, { cwd = process.cwd(), env = process.en
   let flushTimer;
   try {
     const exitCode = await exited;
+    const exitedAt = Date.now();
     clearTimeout(inputTimer);
     // Drain final responses even when the client reads slowly. The grace period
     // only limits idle pipes retained by a descendant after its parent exited.
@@ -216,7 +218,7 @@ export async function runGateway(launch, { cwd = process.cwd(), env = process.en
     });
     if (failure) throw failure;
     if (exitCode === 0 && extraArgs[0] === authMarker && onAuthentication) {
-      try { await onAuthentication(false, authStarted); }
+      try { await onAuthentication(false, exitedAt); }
       catch { diagnostics.write('Could not save profile authentication status.\n'); }
     }
     return { exitCode };

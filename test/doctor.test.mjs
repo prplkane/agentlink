@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { recordAuthentication } from '../src/auth-status.mjs';
@@ -59,8 +60,21 @@ test('bridge login rejection survives refresh, is visible in status and doctor a
   await assert.rejects(c.command(['login', 'work']), e => /terminal/i.test(e.stderr));
   const tty = join(c.root, 'terminal.cjs');
   await writeFile(tty, "for (const stream of [process.stdin,process.stdout]) Object.defineProperty(stream,'isTTY',{value:true});");
-  await writeFile(join(c.root, 'auth'), "import { writeFileSync } from 'node:fs'; if(process.argv[2]==='login'){writeFileSync('login-args',JSON.stringify(process.argv.slice(2)));}else console.log(JSON.stringify({loggedIn:true}));");
-  const visible = await c.command(['login', 'work'], { env: { ...process.env, AGENTLINK_HOME: c.home, NODE_OPTIONS: '--require=./terminal.cjs' } });
+  await writeFile(join(c.root, 'auth'), `
+    import { writeFileSync } from 'node:fs';
+    if (process.argv[2] === 'login') {
+      writeFileSync('login-args', JSON.stringify(process.argv.slice(2)));
+      console.log('Confirm fixture login');
+      for await (const chunk of process.stdin) break;
+    } else console.log(JSON.stringify({ loggedIn: true }));
+  `);
+  const login = c.command(['login', 'work'], { env: { ...process.env, AGENTLINK_HOME: c.home, NODE_OPTIONS: '--require=./terminal.cjs' } });
+  const [notice] = await once(login.child.stdout, 'data');
+  try {
+    assert.match(String(notice), /Confirm fixture login/);
+    await assert.rejects(client.session(c.root), e => e.remote.code === -32000);
+  } finally { login.child.stdin.end('\n'); }
+  const visible = await login;
   assert.match(visible.stdout, /Provider login completed/);
   assert.deepEqual(JSON.parse(await readFile(join(c.root, 'login-args'), 'utf8')), ['login']);
   assert.equal((await status('work')).auth, 'credentials-present');
