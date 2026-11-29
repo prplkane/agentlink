@@ -1,6 +1,7 @@
 import { version } from './version.mjs';
 import { spawn } from 'node:child_process';
-import { isAbsolute, join } from 'node:path';
+import { isAbsolute } from 'node:path';
+import { stopProcess } from './child-process.mjs';
 import { sessionSelections } from './session-options.mjs';
 export { providers, planProvider } from './providers.mjs';
 
@@ -8,13 +9,12 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const own = (value, key) => Object.hasOwn(value, key);
 const fault = (code, message) => Object.assign(new Error(message), { name: 'AcpError', code });
 const stops = new Set(['end_turn', 'max_tokens', 'max_turn_requests', 'refusal', 'cancelled']);
-const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // Deliberately narrow evaluation client: one process, one session, one prompt at a time.
 // This is not a full ACP implementation or a process sandbox.
 export class AcpClient {
   #child; #pending = new Map(); #nextId = 1; #parts = []; #lineBytes = 0;
-  #bytes = 0; #stderr = Buffer.alloc(0); #failure; #closing; #exit; #exited = false;
+  #bytes = 0; #stderr = Buffer.alloc(0); #failure; #closing;
   #initialized = false; #sessionId; #promptId; #onUpdate; #limits; #cwd; #setupMethod;
   #onPermission; #permissions = new Map(); #initialization;
 
@@ -41,18 +41,10 @@ export class AcpClient {
       cwd, env, shell: false, windowsHide: true,
       detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe']
     });
-    this.#exit = new Promise(resolve => {
-      this.#child.once('exit', (code, signal) => {
-        this.#exited = true;
-        resolve({ code, signal });
-        if (!this.#closing) this.#fail(fault('PROCESS_EXIT', `Agent exited (${code ?? signal}).`));
-      });
-      this.#child.once('error', () => {
-        this.#exited = true;
-        resolve({ spawnFailed: true });
-        this.#fail(fault('SPAWN_FAILED', 'Could not start the configured agent executable.'));
-      });
+    this.#child.once('exit', (code, signal) => {
+      if (!this.#closing) this.#fail(fault('PROCESS_EXIT', `Agent exited (${code ?? signal}).`));
     });
+    this.#child.once('error', () => this.#fail(fault('SPAWN_FAILED', 'Could not start the configured agent executable.')));
     this.#child.stdin.on('error', () => this.#fail(fault('PIPE_ERROR', 'Agent input pipe failed.')));
     this.#child.stdout.on('data', chunk => this.#read(chunk));
     this.#child.stdout.on('error', () => this.#fail(fault('PIPE_ERROR', 'Agent output pipe failed.')));
@@ -140,7 +132,10 @@ export class AcpClient {
     this.#failure ??= fault('CLOSED', 'Connection closed.');
     this.#cancelPermissions();
     this.#rejectAll(this.#failure);
-    this.#closing = this.#stopOwnedProcess();
+    this.#closing = stopProcess(this.#child, { exitGraceMs: this.#limits.exitGraceMs, reapExitedGroup: false }).catch(cause => {
+      if (cause.code === 'PROCESS_STOP_FAILED') throw fault(cause.code, 'Owned agent did not exit.');
+      throw cause;
+    });
     return this.#closing;
   }
 
@@ -297,23 +292,4 @@ export class AcpClient {
     void this.close().catch(() => {});
   }
 
-  async #stopOwnedProcess() {
-    // Target only the process spawned here. Never search/kill by executable name.
-    if (this.#child.pid && !this.#exited) {
-      if (process.platform === 'win32') {
-        const taskkill = spawn(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe'),
-          ['/PID', String(this.#child.pid), '/T', '/F'], { windowsHide: true, shell: false, stdio: 'ignore' });
-        await Promise.race([
-          new Promise(resolve => { taskkill.once('exit', resolve); taskkill.once('error', resolve); }),
-          wait(this.#limits.exitGraceMs).then(() => { if (taskkill.exitCode === null) taskkill.kill(); })
-        ]);
-      } else {
-        try { process.kill(-this.#child.pid, 'SIGKILL'); }
-        catch (error) { if (error.code !== 'ESRCH') throw error; }
-      }
-    }
-    const exited = await Promise.race([this.#exit.then(() => true), wait(this.#limits.exitGraceMs).then(() => false)]);
-    this.#child.stdin.destroy(); this.#child.stdout.destroy(); this.#child.stderr.destroy();
-    if (!exited) throw fault('PROCESS_STOP_FAILED', 'Owned agent did not exit.');
-  }
 }

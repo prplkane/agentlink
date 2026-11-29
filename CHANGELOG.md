@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The ACP client gives Windows time to terminate its owned process tree before applying the child's configured exit grace.
+
 - Native Antigravity Google profiles now report login using `agy models` and can
   open the profile's terminal Google sign-in with `agentlink login <profile>`.
   Network failures and catalogues that can be served offline leave login unverified.

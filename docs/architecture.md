@@ -239,6 +239,7 @@ the [live qualification report](acp-qualification.md) records the tested vendor
 behavior and its limits separately from the offline suite.
 
 Windows process-tree cleanup uses taskkill while the owned bridge is alive.
+The ACP client allows at least five seconds for Windows to run taskkill, then waits for the child's configured exit grace. A failure to confirm termination is reported to the caller.
 Native Job Object containment is not implemented, so descendants orphaned by a
 previously exited parent are a known limitation. Process ownership is not a
 sandbox. Abrupt process death may leave a lock or lease; stale locks produce a
