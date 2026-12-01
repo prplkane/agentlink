@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0-beta.7 — 2026-12-01
+
+- A leftover connection lease whose process ID now belongs to a protected
+  process no longer makes `agentlink doctor` report an error or stops
+  `agentlink bridge prune`. Such a lease counts as still running.
+
 ## 0.3.0-beta.6 — 2026-11-30
 
 - Clear earlier profile login failures when interactive or ACP sign-in finishes, including failures reported while the user was signing in.

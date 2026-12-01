@@ -125,6 +125,26 @@ test('doctor leaves dead-owner leases as notes and prune retains live leases', a
   assert.equal(await readFile(live, 'utf8'), '{}');
 });
 
+test('a lease whose owner cannot be checked counts as running for doctor and prune', async t => {
+  const c = await setup(t), directory = c.manager.bridges.leases;
+  await mkdir(directory, { recursive: true });
+  const lease = join(directory, 'reused.json'), pid = 4;
+  const contents = JSON.stringify({ pid, installKey: 'a'.repeat(64) });
+  await writeFile(lease, contents);
+  // Process IDs are reused. A protected process answers EPERM, which still
+  // means a process with that ID exists.
+  const kill = process.kill;
+  t.mock.method(process, 'kill', (target, signal) => {
+    if (target === pid && signal === 0) throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
+    return kill.call(process, target, signal);
+  });
+  const report = await doctor(c.manager);
+  assert.deepEqual(report.checks.filter(check => check.scope === 'lease'), []);
+  assert.equal(report.ok, true);
+  await c.manager.pruneBridges();
+  assert.equal(await readFile(lease, 'utf8'), contents);
+});
+
 test('deep Windows Python paths fail before invoking an installer or activating a bridge',
   { skip: process.platform !== 'win32' }, async t => {
     const c = await setup(t), manager = new AgentLink({ home: join(c.root, 'nested-'.repeat(25)) });

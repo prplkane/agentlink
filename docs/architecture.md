@@ -244,7 +244,9 @@ Native Job Object containment is not implemented, so descendants orphaned by a
 previously exited parent are a known limitation. Process ownership is not a
 sandbox. Abrupt process death may leave a lock or lease; stale locks produce a
 diagnostic. Doctor reports a lease whose process has exited as a note, and
-pruning removes it. A management probe, help command or installer retains
+pruning removes it. A lease whose process ID exists but cannot be signalled
+(for example after the ID was reused by a protected process) counts as
+running and is kept. A management probe, help command or installer retains
 its result if process cleanup fails. A warning on stderr identifies the PID.
 Very deep Python virtual environments can exceed Windows launcher limits.
 Installation detects an interpreter path of 260 or more characters before

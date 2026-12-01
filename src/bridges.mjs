@@ -232,7 +232,9 @@ export class BridgeStore extends BridgeRegistry {
           throw error('INVALID_BRIDGE', 'Invalid running-connection lease.');
         }
         let alive = true;
-        try { process.kill(lease.pid, 0); } catch (cause) { if (cause.code === 'ESRCH') alive = false; else throw cause; }
+        // EPERM means a process with this ID exists but belongs to someone else.
+        try { process.kill(lease.pid, 0); }
+        catch (cause) { if (cause.code === 'ESRCH') alive = false; else if (cause.code !== 'EPERM') throw cause; }
         yield { file, pid: lease.pid, installKey: lease.installKey, alive };
       } catch (cause) {
         // A connection can release its lease between readdir and readJson.
