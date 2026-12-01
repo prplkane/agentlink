@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0-beta.7 — 2026-12-01
 
 - A leftover connection lease whose process ID now belongs to a protected
   process no longer makes `agentlink doctor` report an error or stops
